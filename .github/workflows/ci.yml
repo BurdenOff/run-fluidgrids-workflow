@@ -1,0 +1,142 @@
+# CI: formatting, type check, unit tests with coverage, the bundle check
+# (dist/ must match a fresh build, because the runner executes dist/ directly),
+# the workflow supply-chain policy, and Trivy + gitleaks.
+#
+# Runners: this is a public repository, so every job runs on GitHub-hosted
+# `ubuntu-latest` runners.
+#
+# Every third-party `uses:` is pinned to a full commit SHA with the release as
+# a trailing comment. To bump one, resolve the tag to its commit:
+#   gh api repos/<owner>/<action>/git/ref/tags/<tag> --jq .object
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Workflow policy
+        run: bash .github/scripts/check-workflow-policy.sh .
+
+      - name: Format check
+        run: bun run format:check
+
+      - name: Type check
+        run: bun run type:check
+
+      - name: Unit tests (coverage gate in bunfig.toml)
+        run: bun run test
+
+      - name: Build
+        run: bun run build
+
+      - name: Check dist/ is up to date
+        run: |
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            echo "::error::dist/ does not match the sources. Run 'bun run build' and commit dist/."
+            git status --porcelain -- dist
+            git diff --stat -- dist
+            exit 1
+          fi
+          echo "dist/ is up to date"
+
+  security-scan:
+    name: Trivy + Gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Trivy vulnerability scan (filesystem)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          exit-code: '1'
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          skip-dirs: node_modules
+
+      - name: Run gitleaks
+        if: ${{ !cancelled() }}
+        env:
+          GITLEAKS_VERSION: '8.21.2'
+          # sha256 of gitleaks_8.21.2_linux_x64.tar.gz from the release's
+          # gitleaks_8.21.2_checksums.txt. Update both together.
+          GITLEAKS_SHA256: '5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba'
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$tarball" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${tarball}" | sha256sum -c -
+          tar -xzf "$tarball" -C "$RUNNER_TEMP" gitleaks
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            "$RUNNER_TEMP/gitleaks" detect --source . --redact --exit-code 1 --no-banner --log-opts="${BASE_SHA}..${HEAD_SHA}"
+          else
+            "$RUNNER_TEMP/gitleaks" detect --source . --redact --exit-code 1 --no-banner
+          fi
+
+  # The required status check: anything other than success fails it.
+  pr-gate:
+    name: PR Gate
+    if: always()
+    needs: [test, security-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Check results
+        env:
+          RESULTS: >-
+            test=${{ needs.test.result }}
+            security-scan=${{ needs.security-scan.result }}
+        run: |
+          set -euo pipefail
+          FAIL=0
+          for pair in $RESULTS; do
+            if [ "${pair#*=}" != "success" ]; then
+              echo "::error::${pair%%=*} finished with '${pair#*=}'"
+              FAIL=1
+            fi
+          done
+          exit $FAIL

@@ -1,0 +1,43 @@
+# Example: run a FluidGrids workflow after every deployment of main, wait for
+# it, and fail the deployment job when the workflow fails.
+#
+# Copy to .github/workflows/ in your repository. Needs the repository secrets
+# FLUIDGRIDS_API_KEY and FLUIDGRIDS_API_SECRET and the repository variable
+# FLUIDGRIDS_DELEGATION_ID (see the README).
+name: Post-deploy checks
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  post-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # ... your deployment steps ...
+
+      - name: Run the post-deploy workflow
+        id: checks
+        uses: BurdenOff/run-fluidgrids-workflow@v1
+        with:
+          api-key: ${{ secrets.FLUIDGRIDS_API_KEY }}
+          api-secret: ${{ secrets.FLUIDGRIDS_API_SECRET }}
+          delegation-id: ${{ vars.FLUIDGRIDS_DELEGATION_ID }}
+          workflow-key: post-deploy-checks
+          inputs: >-
+            {"repository": ${{ toJSON(github.repository) }}, "commit": ${{ toJSON(github.sha) }}, "runUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"}
+          timeout: 20m
+          # A re-run of this job reuses the run instead of starting another one.
+          idempotency-key: post-deploy-${{ github.sha }}
+
+      - name: Show the result
+        env:
+          RESULT: ${{ steps.checks.outputs.result }}
+          RUN_URL: ${{ steps.checks.outputs.run-url }}
+        run: |
+          echo "FluidGrids run: $RUN_URL"
+          echo "$RESULT" | jq .

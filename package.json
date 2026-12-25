@@ -1,0 +1,36 @@
+{
+  "name": "run-fluidgrids-workflow",
+  "version": "1.0.2",
+  "private": true,
+  "description": "GitHub Action that runs a FluidGrids workflow and waits for its result.",
+  "license": "MIT",
+  "homepage": "https://docs.fluidgrids.ai/users/github-actions",
+  "bugs": {
+    "url": "https://github.com/BurdenOff/run-fluidgrids-workflow/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BurdenOff/run-fluidgrids-workflow.git"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --legal-comments=external --outfile=dist/index.js",
+    "test": "bun test --coverage",
+    "type:check": "tsc --noEmit",
+    "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.ts\" \"*.md\" action.yml \".github/**/*.yml\" \"examples/*.yml\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.ts\" \"*.md\" action.yml \".github/**/*.yml\" \"examples/*.yml\"",
+    "sanity": "bun run format:check && bun run type:check && bun run test && bun run build && git diff --exit-code -- dist"
+  },
+  "dependencies": {
+    "@actions/core": "3.0.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3"
+  }
+}

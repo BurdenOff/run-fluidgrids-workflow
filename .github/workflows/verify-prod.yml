@@ -1,0 +1,83 @@
+# Runs the action from this commit against a real FluidGrids workflow.
+#
+# Manual only (never on pull requests), so repository secrets never reach code
+# from a fork. It needs, in this repository's settings:
+#   secrets  FLUIDGRIDS_API_KEY, FLUIDGRIDS_API_SECRET  (an app's API key)
+#   vars     FLUIDGRIDS_DELEGATION_ID                   (the app's workspace delegation)
+#            FLUIDGRIDS_TEST_WORKFLOW_KEY               (a workflow whose Trigger Manually
+#                                                        node feeds a Code node that throws
+#                                                        when the input has "fail": true)
+# The first step must complete; the second must fail the step with status FAILED.
+name: Verify against FluidGrids
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: verify-prod
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Run a FluidGrids workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the workflow and wait for it
+        id: ok
+        uses: ./
+        with:
+          api-key: ${{ secrets.FLUIDGRIDS_API_KEY }}
+          api-secret: ${{ secrets.FLUIDGRIDS_API_SECRET }}
+          delegation-id: ${{ vars.FLUIDGRIDS_DELEGATION_ID }}
+          workflow-key: ${{ vars.FLUIDGRIDS_TEST_WORKFLOW_KEY }}
+          inputs: >-
+            {"name": "GitHub Actions", "source": "github-actions", "commit": ${{ toJSON(github.sha) }}}
+          timeout: 5m
+          summary-result: true
+
+      - name: Check the outputs
+        env:
+          RUN_ID: ${{ steps.ok.outputs.run-id }}
+          RUN_URL: ${{ steps.ok.outputs.run-url }}
+          STATUS: ${{ steps.ok.outputs.status }}
+          RESULT: ${{ steps.ok.outputs.result }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          echo "run-id=$RUN_ID status=$STATUS url=$RUN_URL"
+          test "$STATUS" = COMPLETED
+          test -n "$RUN_ID"
+          printf '%s' "$RESULT" | jq -e --arg commit "$COMMIT" '.greeting == "Hello, GitHub Actions" and .commit == $commit'
+
+      - name: Run a failing workflow
+        id: failing
+        continue-on-error: true
+        uses: ./
+        with:
+          api-key: ${{ secrets.FLUIDGRIDS_API_KEY }}
+          api-secret: ${{ secrets.FLUIDGRIDS_API_SECRET }}
+          delegation-id: ${{ vars.FLUIDGRIDS_DELEGATION_ID }}
+          workflow-key: ${{ vars.FLUIDGRIDS_TEST_WORKFLOW_KEY }}
+          inputs: '{"fail": true}'
+          timeout: 5m
+
+      - name: Check that the failing run failed the step
+        env:
+          OUTCOME: ${{ steps.failing.outcome }}
+          STATUS: ${{ steps.failing.outputs.status }}
+          ERROR: ${{ steps.failing.outputs.error }}
+        run: |
+          set -euo pipefail
+          echo "outcome=$OUTCOME status=$STATUS error=$ERROR"
+          test "$OUTCOME" = failure
+          test "$STATUS" = FAILED

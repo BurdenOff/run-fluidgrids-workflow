@@ -1,0 +1,45 @@
+# Dependabot version updates. The repository uses Bun (bun.lock), so updates go
+# through the bun ecosystem; keep repository-level "Dependabot security updates"
+# off, because those run under npm_and_yarn, which cannot read bun.lock.
+# A dependency update changes dist/: rebuild and commit dist/ on the PR before
+# merging (CI fails until dist/ matches the sources).
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '04:00'
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    # Match the three-day minimumReleaseAge in bunfig.toml.
+    cooldown:
+      default-days: 3
+    ignore:
+      # The action runs on the Node 24 runtime; its types follow the runtime, not the latest Node.
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
+      # A TypeScript major (7.x is the native compiler) is a deliberate migration, not a routine bump.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: deps
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '04:00'
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        update-types: [minor, patch]

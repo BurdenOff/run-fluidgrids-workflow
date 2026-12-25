@@ -1,0 +1,104 @@
+# Release: tags a version of the action and moves its major tag.
+#
+# Run it from the Actions tab on main with the version in package.json
+# (for example 1.0.0). It rebuilds and tests the action, refuses to release
+# when dist/ does not match the sources or the version tag already exists,
+# then creates the vX.Y.Z tag, moves the vX major tag (what workflows pin as
+# `BurdenOff/run-fluidgrids-workflow@v1`) to the same commit, and creates the GitHub
+# Release. Listing a release in the GitHub Marketplace is done once by hand
+# on the release page (see LISTING.md).
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, matching package.json (for example 1.0.0).
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # No step needs git credentials: tags are created through the API.
+          persist-credentials: false
+
+      - name: Check the version
+        env:
+          VERSION: ${{ inputs.version }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Release from main only (got $REF)."
+            exit 1
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::The version must look like 1.2.3."
+            exit 1
+          fi
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          if [ "$PACKAGE_VERSION" != "$VERSION" ]; then
+            echo "::error::package.json has version $PACKAGE_VERSION, not $VERSION."
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Tag v$VERSION already exists."
+            exit 1
+          fi
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test
+        run: bun run test
+
+      - name: Build and check dist/
+        run: |
+          bun run build
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            echo "::error::dist/ does not match the sources. Run 'bun run build' and commit dist/."
+            exit 1
+          fi
+
+      - name: Tag and create the release
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          MAJOR="v${VERSION%%.*}"
+          SHA=$(git rev-parse HEAD)
+          # The version tag is created through the API as a lightweight tag on
+          # the released commit. The major tag is moved the same way: a
+          # GITHUB_TOKEN git push of the major tag was refused by GitHub
+          # ("remote rejected ... (failed)") on the first release.
+          gh api -X POST "repos/$REPOSITORY/git/refs" -f "ref=refs/tags/v$VERSION" -f "sha=$SHA" >/dev/null
+          if gh api "repos/$REPOSITORY/git/ref/tags/$MAJOR" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$REPOSITORY/git/refs/tags/$MAJOR" -f "sha=$SHA" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/$REPOSITORY/git/refs" -f "ref=refs/tags/$MAJOR" -f "sha=$SHA" >/dev/null
+          fi
+          gh release create "v$VERSION" --repo "$REPOSITORY" --title "v$VERSION" --generate-notes --verify-tag
+          echo "Released v$VERSION at $SHA; $MAJOR now points to it."

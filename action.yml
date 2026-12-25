@@ -1,0 +1,85 @@
+name: Run FluidGrids Workflow
+description: Start a FluidGrids workflow run from any pipeline, wait for it to finish and use its result in later steps.
+author: FluidGrids
+branding:
+  icon: play-circle
+  color: blue
+
+inputs:
+  workflow-key:
+    description: Key of the workflow to run (shown in the workflow's settings in FluidGrids).
+    required: true
+  api-key:
+    description: API key of a FluidGrids app (Developer > API keys). Store it as a repository secret.
+    required: false
+  api-secret:
+    description: Secret of the API key. Store it as a repository secret.
+    required: false
+  delegation-id:
+    description: ID of the delegation that lets the app act for you in the workspace (Developer > your app > Delegations).
+    required: false
+  access-token:
+    description: A platform access token to use instead of an API key. Short-lived; prefer api-key and api-secret in CI.
+    required: false
+  workspace-id:
+    description: Workspace to run in. Optional when the delegation covers exactly one workspace.
+    required: false
+  version:
+    description: Workflow version to run. Defaults to the active version, or the newest version when none is active.
+    required: false
+  trigger-node-id:
+    description: Trigger node to start from. Defaults to the workflow's single Trigger Manually node.
+    required: false
+  inputs:
+    description: JSON object passed to the trigger node as the run's input data.
+    required: false
+    default: '{}'
+  wait:
+    description: Wait for the run to finish. When false, the step succeeds as soon as the run has started.
+    required: false
+    default: 'true'
+  timeout:
+    description: How long to wait for the run, in seconds or as a duration such as 90s, 10m or 1h (at most 6h).
+    required: false
+    default: '10m'
+  idempotency-key:
+    description: Key that makes a repeated start return the same run instead of starting another one.
+    required: false
+  result-max-bytes:
+    description: Largest size of the result output, in bytes. A larger result is replaced by a preview.
+    required: false
+    default: '32768'
+  summary-result:
+    description: Show the run's result in the job summary. Off by default, because anyone who can read the repository's Actions runs can read the summary.
+    required: false
+    default: 'false'
+  api-url:
+    description: FluidGrids workspace GraphQL endpoint.
+    required: false
+    default: https://graphqlworkspaces.burdenoff.com/workspaces/graphql
+  global-api-url:
+    description: FluidGrids sign-in GraphQL endpoint.
+    required: false
+    default: https://graphql.burdenoff.com/global/graphql
+  app-url:
+    description: FluidGrids web app, used for links to the run.
+    required: false
+    default: https://app.fluidgrids.ai
+
+outputs:
+  run-id:
+    description: ID of the run that was started.
+  run-url:
+    description: Link to the run in the FluidGrids app.
+  version:
+    description: Workflow version that ran.
+  status:
+    description: Final status (COMPLETED, FAILED, CANCELLED, TERMINATED), STARTED when not waiting, TIMED_OUT, or ERROR when the run could not be started or read.
+  result:
+    description: JSON output of the node that finished last, trimmed to result-max-bytes.
+  error:
+    description: Error message when the run failed or could not be started.
+
+runs:
+  using: node24
+  main: dist/index.js

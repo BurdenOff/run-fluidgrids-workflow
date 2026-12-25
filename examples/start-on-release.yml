@@ -1,0 +1,29 @@
+# Example: start a FluidGrids workflow when a release is published, without
+# waiting for it (for example a launch announcement that runs for hours).
+#
+# Copy to .github/workflows/ in your repository. Needs the repository secrets
+# FLUIDGRIDS_API_KEY and FLUIDGRIDS_API_SECRET and the repository variable
+# FLUIDGRIDS_DELEGATION_ID (see the README).
+name: Announce release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the announcement workflow
+        uses: BurdenOff/run-fluidgrids-workflow@v1
+        with:
+          api-key: ${{ secrets.FLUIDGRIDS_API_KEY }}
+          api-secret: ${{ secrets.FLUIDGRIDS_API_SECRET }}
+          delegation-id: ${{ vars.FLUIDGRIDS_DELEGATION_ID }}
+          workflow-key: announce-release
+          inputs: '{"tag": ${{ toJSON(github.event.release.tag_name) }}, "url": ${{ toJSON(github.event.release.html_url) }}}'
+          wait: false
