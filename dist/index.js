@@ -21441,6 +21441,12 @@ var FluidGridsApiError = class extends Error {
   }
 };
 var UNAUTHENTICATED_CODES = /* @__PURE__ */ new Set(["UNAUTHENTICATED", "INVALID_TOKEN", "TOKEN_EXPIRED"]);
+var ROUTING_NOT_FOUND_MESSAGES = /* @__PURE__ */ new Set([
+  "Workspace not found",
+  "Organization not found",
+  "Tenant not found"
+]);
+var ROUTING_NOT_FOUND_MESSAGE = 'The workspace was not found. If it was created a moment ago, run the job again in a few seconds; otherwise check "workspace-id".';
 var AUTHENTICATE_API_KEY = `
   mutation FluidGridsActionAuthenticateApiKey($input: APIKeyInput!) {
     authenticateAPIKey(input: $input) { success token expiresIn error }
@@ -21464,6 +21470,11 @@ function firstError(errors) {
   const message = typeof entry?.message === "string" && entry.message !== "" ? entry.message : "Unknown error";
   const code = typeof entry?.extensions?.code === "string" ? entry.extensions.code : void 0;
   return { message, code };
+}
+function isRoutingNotFound(status, errors) {
+  return status === 404 && errors.every(
+    (entry) => entry.path === void 0 && entry.extensions?.code === "NOT_FOUND" && typeof entry.message === "string" && ROUTING_NOT_FOUND_MESSAGES.has(entry.message)
+  );
 }
 var FluidGridsClient = class {
   options;
@@ -21667,10 +21678,11 @@ var FluidGridsClient = class {
     if (body?.errors !== void 0 && body.errors.length > 0) {
       const { message, code } = firstError(body.errors);
       const status = response.status === 200 && code !== void 0 && UNAUTHENTICATED_CODES.has(code) ? 401 : response.status;
-      throw new FluidGridsApiError(message, {
+      const routingNotFound = isRoutingNotFound(response.status, body.errors);
+      throw new FluidGridsApiError(routingNotFound ? ROUTING_NOT_FOUND_MESSAGE : message, {
         code,
         status,
-        transient: response.status >= 500 && response.status !== 501
+        transient: routingNotFound || response.status >= 500 && response.status !== 501
       });
     }
     if (!response.ok || body?.data === void 0 || body.data === null) {
