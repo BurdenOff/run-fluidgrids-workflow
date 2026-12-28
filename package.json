@@ -1,6 +1,6 @@
 {
   "name": "run-fluidgrids-workflow",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "GitHub Action that runs a FluidGrids workflow and waits for its result.",
   "license": "MIT",

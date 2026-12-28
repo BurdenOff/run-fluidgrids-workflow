@@ -56,6 +56,7 @@ export class FluidGridsApiError extends Error {
 
 interface GraphQLErrorEntry {
   message?: unknown;
+  path?: unknown;
   extensions?: { code?: unknown };
 }
 
@@ -65,6 +66,19 @@ interface GraphQLBody<T> {
 }
 
 const UNAUTHENTICATED_CODES = new Set(['UNAUTHENTICATED', 'INVALID_TOKEN', 'TOKEN_EXPIRED']);
+
+/**
+ * What the workspace gateway answers, with HTTP 404 and the code NOT_FOUND, when the tenant registry
+ * does not know the workspace or organization (BOFF-35698). Right after a workspace was created the
+ * registry can lag for a moment, so the answer is retried like a 5xx (BOFF-36385).
+ */
+const ROUTING_NOT_FOUND_MESSAGES = new Set([
+  'Workspace not found',
+  'Organization not found',
+  'Tenant not found',
+]);
+const ROUTING_NOT_FOUND_MESSAGE =
+  'The workspace was not found. If it was created a moment ago, run the job again in a few seconds; otherwise check "workspace-id".';
 
 const AUTHENTICATE_API_KEY = `
   mutation FluidGridsActionAuthenticateApiKey($input: APIKeyInput!) {
@@ -94,6 +108,19 @@ function firstError(errors: GraphQLErrorEntry[] | undefined): { message: string;
     typeof entry?.message === 'string' && entry.message !== '' ? entry.message : 'Unknown error';
   const code = typeof entry?.extensions?.code === 'string' ? entry.extensions.code : undefined;
   return { message, code };
+}
+
+function isRoutingNotFound(status: number, errors: GraphQLErrorEntry[]): boolean {
+  return (
+    status === 404 &&
+    errors.every(
+      (entry) =>
+        entry.path === undefined &&
+        entry.extensions?.code === 'NOT_FOUND' &&
+        typeof entry.message === 'string' &&
+        ROUTING_NOT_FOUND_MESSAGES.has(entry.message)
+    )
+  );
 }
 
 export class FluidGridsClient {
@@ -338,10 +365,11 @@ export class FluidGridsClient {
         response.status === 200 && code !== undefined && UNAUTHENTICATED_CODES.has(code)
           ? 401
           : response.status;
-      throw new FluidGridsApiError(message, {
+      const routingNotFound = isRoutingNotFound(response.status, body.errors);
+      throw new FluidGridsApiError(routingNotFound ? ROUTING_NOT_FOUND_MESSAGE : message, {
         code,
         status,
-        transient: response.status >= 500 && response.status !== 501,
+        transient: routingNotFound || (response.status >= 500 && response.status !== 501),
       });
     }
     if (!response.ok || body?.data === undefined || body.data === null) {

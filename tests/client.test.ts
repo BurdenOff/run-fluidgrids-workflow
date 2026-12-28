@@ -292,6 +292,66 @@ describe('FluidGridsClient requests', () => {
     expect(api.calls('FluidGridsActionPing')).toHaveLength(1);
   });
 
+  test('retries the gateway\'s "Workspace not found" right after creation (BOFF-36385)', async () => {
+    const api = new FakeApi()
+      .signInOk()
+      .once('FluidGridsActionPing', gqlError('Workspace not found', 'NOT_FOUND', 404))
+      .once('FluidGridsActionPing', gqlError('Workspace not found', 'NOT_FOUND', 404))
+      .always('FluidGridsActionPing', data({ ping: true }));
+    const { client, sleeps } = makeClient(api);
+    await client.authenticate();
+    await expect(client.request(PING, {}, true)).resolves.toEqual({ ping: true });
+    expect(api.calls('FluidGridsActionPing')).toHaveLength(3);
+    expect(sleeps).toEqual([1000, 2000]);
+  });
+
+  test('gives a clear message once the "Workspace not found" retries are used up', async () => {
+    const api = new FakeApi()
+      .signInOk()
+      .always('FluidGridsActionPing', gqlError('Workspace not found', 'NOT_FOUND', 404));
+    const { client, sleeps } = makeClient(api);
+    await client.authenticate();
+    const error = (await client.request(PING, {}, true).catch((e: unknown) => e)) as FluidGridsApiError;
+    expect(error.code).toBe('NOT_FOUND');
+    expect(error.status).toBe(404);
+    expect(error.message).toContain('The workspace was not found');
+    expect(error.message).toContain('workspace-id');
+    expect(api.calls('FluidGridsActionPing')).toHaveLength(4);
+    expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(10_000);
+  });
+
+  test('retries the workspace token while the gateway does not know the workspace yet', async () => {
+    const api = new FakeApi()
+      .once('FluidGridsActionIssueWorkspaceToken', gqlError('Workspace not found', 'NOT_FOUND', 404))
+      .signInOk();
+    const { client, sleeps } = makeClient(api);
+    await client.authenticate();
+    expect(api.calls('FluidGridsActionIssueWorkspaceToken')).toHaveLength(2);
+    expect(sleeps).toEqual([1000]);
+  });
+
+  test('does not retry a NOT_FOUND from a resolver or with another message', async () => {
+    const api = new FakeApi()
+      .signInOk()
+      .once('FluidGridsActionPing', {
+        status: 404,
+        body: {
+          data: null,
+          errors: [{ message: 'Workspace not found', path: ['ping'], extensions: { code: 'NOT_FOUND' } }],
+        },
+      })
+      .always('FluidGridsActionPing', gqlError('Workflow not found', 'NOT_FOUND', 404));
+    const { client } = makeClient(api);
+    await client.authenticate();
+    const first = (await client.request(PING, {}, true).catch((e: unknown) => e)) as FluidGridsApiError;
+    expect(first.transient).toBe(false);
+    expect(first.message).toBe('Workspace not found');
+    const second = (await client.request(PING, {}, true).catch((e: unknown) => e)) as FluidGridsApiError;
+    expect(second.transient).toBe(false);
+    expect(second.message).toBe('Workflow not found');
+    expect(api.calls('FluidGridsActionPing')).toHaveLength(2);
+  });
+
   test('reports an answer without data', async () => {
     const api = new FakeApi()
       .signInOk()
